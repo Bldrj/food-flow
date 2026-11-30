@@ -188,14 +188,19 @@ export function ImageThumb({
   url,
   size = "md",
   className = "",
+  reserveSpace = false,
 }: {
   url: string | null | undefined
   size?: "sm" | "md" | "lg"
   className?: string
+  /** Keep text aligned with pictured rows when an image is missing. */
+  reserveSpace?: boolean
 }) {
   const [preview, setPreview] = React.useState(false)
-  if (!url) return null
   const box = size === "sm" ? "size-8" : size === "lg" ? "size-14" : "size-10"
+  if (!url) return reserveSpace
+    ? <span aria-hidden="true" className={`${box} shrink-0 ${className}`} />
+    : null
   return (
     <>
       <button

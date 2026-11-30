@@ -1,6 +1,8 @@
 "use client"
 
+import { intermediateFoodCounts, intermediateUsage } from "@/lib/intermediate-usage"
 import { stationMaterialNorm } from "@/lib/station-material-norm"
+import { intermediateInputStations, upstreamMaterialStation } from "@/lib/station-route"
 import { RiceFlowSummary } from "@/components/rice-flow-summary"
 import { riceFlow, type RiceFlowRow, type RiceDestination, type RiceStock, type RiceActualState } from "@/lib/rice-flow"
 import { RiceProductionSummary } from "@/components/rice-production-summary"
@@ -67,6 +69,7 @@ import {
   ArrowRightIcon,
   BookOpenIcon,
   CheckIcon,
+  ChevronDownIcon,
   ClipboardCheckIcon,
   SendIcon,
   Undo2Icon,
@@ -402,31 +405,17 @@ export default function StationPage() {
 
   // Бэлдэцийг ХООЛТОЙ нь хамт харуулах: батч бүр ямар бэлдэц хэдийг
   // хэрэглэдгийг ажлын мөрүүдээс (хэрэглээний бүлгүүд) цуглуулна
-  const intUseByBatch = new Map<string, Map<string, number>>()
-  const seenUse = new Set<string>()
-  for (const w of work) {
-    if (materialById.get(w.material_id)?.kind !== "intermediate") continue
-    const k = itemKey(w)
-    if (seenUse.has(k)) continue // нэг мөр замын цех бүрд давтагдана
-    seenUse.add(k)
-    const m = intUseByBatch.get(w.batch_id) ?? new Map<string, number>()
-    m.set(w.material_id, (m.get(w.material_id) ?? 0) + Number(w.qty))
-    intUseByBatch.set(w.batch_id, m)
-  }
-  // Expand nested recipes per meal; station rows repeat across route stops.
-  for (const uses of intUseByBatch.values()) {
-    const expand = (id: string, qty: number, path: Set<string>) => {
-      if (path.has(id)) return
-      const next = new Set(path).add(id)
-      for (const recipe of displayRecipes.filter(r => r.intermediate_id === id)) {
-        if (materialById.get(recipe.component_id)?.kind !== "intermediate" || next.has(recipe.component_id)) continue
-        const childQty = qty * Number(recipe.qty_per_output)
-        uses.set(recipe.component_id, (uses.get(recipe.component_id) ?? 0) + childQty)
-        expand(recipe.component_id, childQty, next)
-      }
-    }
-    for (const [id, qty] of [...uses]) expand(id, qty, new Set())
-  }
+  const intermediateIds = new Set(materials.filter(m => m.kind === "intermediate").map(m => m.id))
+  const intUseByBatch = intermediateUsage(work, displayRecipes, intermediateIds)
+  // Daily allocation also includes completed meals, matching the daily demand.
+  const demandBatchIds = new Set(dailyDemandBatches.map(b => b.id))
+  const dailyIntUse = intermediateUsage(
+    riceWork.filter(w => demandBatchIds.has(w.batch_id)), displayRecipes, intermediateIds,
+  )
+  const intFoodCounts = intermediateFoodCounts(dailyIntUse, dailyDemandBatches)
+  const summaryIntIds = [...intByIntermediate.keys()].filter(
+    id => (intFoodCounts.get(id) ?? 0) > 1,
+  )
   const intAlsoFor = new Map<string, string[]>()
   const intIdsForBatch = (batchId: string) =>
     [...intByIntermediate.keys()].filter(id => (intUseByBatch.get(batchId)?.get(id) ?? 0) > 0)
@@ -493,21 +482,12 @@ export default function StationPage() {
   function upstreamOf(r: StationWorkRow): StationCode | null {
     // Бэлдэцийн өмнөх цех нь ТК-ийн замд биш — түүнийг бэлэн болгодог цех
     const mat = materialById.get(r.material_id)
-    if (
-      mat?.kind === "intermediate" &&
-      mat.source_station &&
-      mat.source_station !== station
-    ) {
-      return mat.source_station
-    }
-    const route = routeByItem.get(itemKey(r))
-    if (!route) return null
-    const workStations = CANONICAL.filter(
-      (s) => s !== "packaging" && s !== station && route.has(s),
+    return upstreamMaterialStation(
+      station,
+      routeByItem.get(itemKey(r)) ?? new Set<StationCode>(),
+      CANONICAL,
+      mat?.kind === "intermediate" ? mat.source_station : null,
     )
-    return workStations.length > 0
-      ? workStations[workStations.length - 1]
-      : null
   }
 
   // Мөрийн замд энэ цехээс ХОЙШ орох эхний цех — шилжүүлгийн хүлээн авагч
@@ -962,6 +942,14 @@ export default function StationPage() {
         a.batch_seq - b.batch_seq,
     )
 
+  // Захиалга оруулах хүснэгттэй ижил кодын дараалал. Шилжүүлгийн
+  // givenPool хуваарилалт нь relevantBatches-ийн өмнөх дарааллыг ашиглана.
+  const shownBatches = [...relevantBatches].sort(
+    (a, b) =>
+      (a.product?.code ?? "").localeCompare(b.product?.code ?? "") ||
+      a.batch_seq - b.batch_seq,
+  )
+
   // Батч бүрийн ШИЛЖҮҮЛЭЭГҮЙ үлдсэн мөрүүд: өнөөдөр энэ цехээс өгсөн дүнг
   // (материал + хүлээн авагчаар) батчуудын нормд дарааллаар нь хуваарилж
   // хасна — шилжүүлсэн хоолыг дахин шилжүүлэхээс сэргийлнэ. Шилжилтэд
@@ -1032,7 +1020,7 @@ export default function StationPage() {
         }),
       }
     }
-    for (const b of relevantBatches) {
+    for (const b of shownBatches) {
       const groups: PrepSheetFood["groups"] = []
       for (const id of intIdsForBatch(b.id)) {
         const g = intGroup(id, b)
@@ -1120,9 +1108,6 @@ export default function StationPage() {
   }
 
   const todoBatches = relevantBatches.filter((b) => !progressByBatch.has(b.id))
-  const doneBatches = relevantBatches.filter((b) => progressByBatch.has(b.id))
-  // Нэг жагсаалт: хийгдэж буй нь дээр, дууссан нь тэмдэглэгээтэйгээр доор
-  const shownBatches = [...todoBatches, ...doneBatches]
 
   async function markDone(batch: BatchRow) {
     setMarking(true)
@@ -1155,14 +1140,29 @@ export default function StationPage() {
   }
 
   // Нэг бэлдэцийн блок: гарц/бэлтгэх хэмжээ + жорын орцууд + шилжүүлэх товч.
-  // Хоолны картын дотор ба хавсрагдаагүй бэлдэцийн хэсэгт хоёуланд нь
+  // Хоолны картын дотор ба дундын бэлдэцийн нэгтгэлд ашиглана.
   function renderIntermediate(id: string, batchId?: string) {
     const e = intByIntermediate.get(id)
     if (!e) return null
     const any = e.output ?? e.components[0]
     if (!any) return null
-    const also = intAlsoFor.get(id) ?? []
+    const consumers = dailyDemandBatches.flatMap(batch => {
+      const qty = dailyIntUse.get(batch.id)?.get(id) ?? 0
+      return qty > 0 ? [{ batch, qty }] : []
+    })
+    const foodCount = intFoodCounts.get(id) ?? 0
     const mealQty = batchId ? intUseByBatch.get(batchId)?.get(id) ?? 0 : null
+    const portions = batchId ? Number(batches.find(b => b.id === batchId)?.total_qty ?? 0) : 0
+    const inputStations = intermediateInputStations(
+      station,
+      materialById.get(id)?.source_station ?? e.output?.station ?? null,
+      intWork.filter(row => row.intermediate_id === id),
+      CANONICAL,
+    )
+    // Keep totals when shared, reduced by leftovers, or different from this batch.
+    const showDemandSummary = foodCount !== 1 || mealQty === null
+      || Number(any.leftover_qty) > 0
+      || Math.abs(Number(any.net_qty) - mealQty) > 1e-9
     const componentQty = (c: StationIntermediateRow) => {
       if (mealQty === null) return Number(c.qty)
       const recipe = displayRecipes.find(r => r.intermediate_id === id && r.component_id === c.component_id && r.sort_order === c.sort_order)
@@ -1171,46 +1171,79 @@ export default function StationPage() {
     }
     return (
       <div key={id}>
-        <p className="flex flex-wrap items-center gap-2 text-lg">
-          <ImageThumb url={materialById.get(id)?.image_url} />
-          <span className="font-semibold">{any.intermediate_name}</span>
-          <span className="font-semibold">
-            {mealQty !== null
-              ? `Энэ хоолны хэрэгцээ ${formatWorkQty(mealQty, any.intermediate_unit)}`
-              : e.output
-              ? `гаргах ${formatWorkQty(
-                  Number(e.output.qty),
-                  e.output.intermediate_unit,
-                )}`
-              : `${formatWorkQty(
-                  Number(any.net_qty),
-                  any.intermediate_unit,
-                )}-д зориулж бэлтгэнэ`}
-          </span>
-          {mealQty === null && Number(any.leftover_qty) > 0 && (
-            <span className="text-sm text-muted-foreground">
-              (хэрэгцээ{" "}
-              {formatWorkQty(Number(any.gross_qty), any.intermediate_unit)} −
-              үлдэгдэл{" "}
-              {formatWorkQty(Number(any.leftover_qty), any.intermediate_unit)})
+        <div className="flex items-start gap-2 text-lg">
+          <ImageThumb reserveSpace url={materialById.get(id)?.image_url} />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="font-semibold">{any.intermediate_name}</span>
+            {inputStations.length > 0 && (
+              <span className="flex flex-wrap gap-2">
+                {inputStations.map(from => (
+                  <span key={from} className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-600">
+                    Орц: {STATION_LABELS[from]} цехээс ирнэ
+                  </span>
+                ))}
+              </span>
+            )}
+            <span className="text-sm font-medium">
+              {mealQty !== null
+                ? `${portions > 0 ? `${formatQty(portions)} порцод` : "Тухайн хоолонд"} нийт ${formatWorkQty(mealQty, any.intermediate_unit)}`
+                : e.output
+                ? `гаргах ${formatWorkQty(
+                    Number(e.output.qty),
+                    e.output.intermediate_unit,
+                  )}`
+                : `${formatWorkQty(
+                    Number(any.net_qty),
+                    any.intermediate_unit,
+                  )}-д зориулж бэлтгэнэ`}
+              {mealQty !== null && portions > 0 && (
+                <span className="font-normal text-muted-foreground">
+                  {" · "}1 порцод {formatWorkQty(mealQty / portions, any.intermediate_unit)}
+                </span>
+              )}
             </span>
-          )}
-          {also.length > 0 && (
-            <span className="text-sm text-amber-600">
-              (нийт хэмжээ — {also.join(", ")} хоолонд ч ордог)
-            </span>
-          )}
-          {mealQty === null && (givenByMat.get(id) ?? 0) > 0 && (
-            <span className="text-sm text-emerald-600">
-              өгсөн{" "}
-              {formatWorkQty(givenByMat.get(id) ?? 0, any.intermediate_unit)} ✓
-            </span>
-          )}
-        </p>
+            {mealQty === null && Number(any.leftover_qty) > 0 && (
+              <span className="text-sm text-muted-foreground">
+                (хэрэгцээ{" "}
+                {formatWorkQty(Number(any.gross_qty), any.intermediate_unit)} −
+                үлдэгдэл{" "}
+                {formatWorkQty(Number(any.leftover_qty), any.intermediate_unit)})
+              </span>
+            )}
+            {mealQty === null && (givenByMat.get(id) ?? 0) > 0 && (
+              <span className="text-sm text-emerald-600">
+                өгсөн{" "}
+                {formatWorkQty(givenByMat.get(id) ?? 0, any.intermediate_unit)} ✓
+              </span>
+            )}
+          </div>
+        </div>
+        {showDemandSummary && (
+          <div className="my-3 rounded-md border bg-background p-3 text-sm">
+            {foodCount > 1 && <Badge variant="secondary" className="mb-2">Дундын бэлдэц · {foodCount} хоол</Badge>}
+            <p className="font-medium">Нийт бэлтгэх: {formatWorkQty(Number(any.net_qty), any.intermediate_unit)}</p>
+            <p className="mt-1 text-muted-foreground">
+              Өдрийн хэрэгцээ {formatWorkQty(Number(any.gross_qty), any.intermediate_unit)} · Үлдэгдэл {formatWorkQty(Number(any.leftover_qty), any.intermediate_unit)}
+            </p>
+            {foodCount > 1 && (
+              <details className="mt-2">
+                <summary className="cursor-pointer rounded py-1 font-medium focus-visible:outline-2 focus-visible:outline-ring">Хоолнуудын хуваарилалт</summary>
+                <ul className="mt-2 space-y-2">
+                  {consumers.map(({ batch, qty }) => (
+                    <li key={batch.id} className="flex items-start justify-between gap-3">
+                      <span>{batch.product?.name ?? "—"} — {batch.total_qty} порц{batch.batch_seq > 1 ? ` · батч №${batch.batch_seq}` : ""}</span>
+                      <span className="shrink-0 font-medium">{formatWorkQty(qty, any.intermediate_unit)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        )}
         {/* Жорын орцууд — шилжүүлэг нь хоолны товчоор нэг дор явна, энд
             зөвхөн дутсан үед нэхэмжлэх товч */}
         {e.components.length > 0 && (
-          <div className="mt-1 grid gap-x-8 gap-y-1 sm:grid-cols-2">
+          <div className="mt-1 grid gap-y-1">
             {/* Нэг материал олон бүлэгт орж болох (0031) тул индексээр давхардлыг салгана */}
             {e.components.map((c, i) => (
               <p
@@ -1218,7 +1251,7 @@ export default function StationPage() {
                 className="flex items-center justify-between gap-2 border-b py-1 last:border-b-0"
               >
                 <span className="flex items-center gap-2">
-                  <ImageThumb
+                  <ImageThumb reserveSpace
                     url={
                       c.component_id
                         ? materialById.get(c.component_id)?.image_url
@@ -1344,7 +1377,7 @@ export default function StationPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="flex items-center gap-2">
-                        <ImageThumb url={mat?.image_url} size="sm" />
+                        <ImageThumb reserveSpace url={mat?.image_url} size="sm" />
                         <span>
                           {mat?.name ?? "—"} —{" "}
                           <span className="font-semibold">
@@ -1485,7 +1518,7 @@ export default function StationPage() {
               return (
                 <div key={matId}>
                   <p className="flex flex-wrap items-center gap-2 text-lg">
-                    <ImageThumb url={mat?.image_url} />
+                    <ImageThumb reserveSpace url={mat?.image_url} />
                     <span className="font-semibold">{mat?.name ?? "—"}</span>
                     <span className="font-semibold">
                       {mat ? formatWorkQty(total, mat.base_unit) : total}
@@ -1542,7 +1575,7 @@ export default function StationPage() {
                   className="flex flex-wrap items-center justify-between gap-2 border-b pb-2 last:border-b-0 last:pb-0"
                 >
                   <p className="flex items-center gap-2">
-                    <ImageThumb url={mat?.image_url} size="sm" />
+                    <ImageThumb reserveSpace url={mat?.image_url} size="sm" />
                     <span>
                     {mat?.name ?? "—"} —{" "}
                     <span className="font-semibold">
@@ -1574,18 +1607,20 @@ export default function StationPage() {
         </div>
       )}
 
-      {/* Хоолонд хавсрагдаагүй бэлдэц — хэрэглээний мөр нь цехгүй бүлэгт
-          байвал энд гарна (өгөгдөл чимээгүй алдагдахаас сэргийлж) */}
-      {!loading && batchTab === "todo" && intByIntermediate.size > 0 && (
-        <div className="rounded-lg border">
-          <div className="border-b px-4 py-3">
-            <p className="font-medium">Өдрийн бэлдэцийн нийт хэрэгцээ</p>
-            <p className="text-sm text-muted-foreground">Бүх хоолны нийлбэр. Үлдэгдлийг хассан бэлтгэх хэмжээ болон орцууд.</p>
+      {/* Тухайн өдөр олон хоолонд хэрэглэгдэх бэлдэцийг цех бүрд нэгтгэнэ. */}
+      {!loading && batchTab === "todo" && summaryIntIds.length > 0 && (
+        <details key={`${station}-${date}-summary`} className="rounded-lg border">
+          <summary className="cursor-pointer rounded-lg px-4 py-3 font-medium focus-visible:outline-2 focus-visible:outline-ring">
+            Дундын бэлдэц · {summaryIntIds.length} бэлдэц
+          </summary>
+          <div className="grid gap-4 border-t p-4">
+            <p className="text-sm text-muted-foreground">
+              Тухайн өдөр хоёр ба түүнээс олон хоолонд ордог бэлдэцүүд.{" "}
+              Үлдэгдлийг хассан нийт бэлтгэх хэмжээ болон орцууд.
+            </p>
+            {summaryIntIds.map((id) => renderIntermediate(id))}
           </div>
-          <div className="grid gap-4 p-4">
-            {[...intByIntermediate.keys()].map((id) => renderIntermediate(id))}
-          </div>
-        </div>
+        </details>
       )}
 
       {loading || batchTab !== "todo" || relevantBatches.length === 0 ? null : (
@@ -1602,18 +1637,20 @@ export default function StationPage() {
             groups.set(r.group_name, list)
           }
           return (
-            <div
-              key={b.id}
-              className="rounded-lg border"
+            <details
+              key={`${station}-${date}-${b.id}`}
+              className="group/food rounded-lg border"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-                <p className="text-xl font-semibold">
+              <summary className="flex cursor-pointer list-none items-center gap-3 rounded-lg px-4 py-4 transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                <ChevronDownIcon className="size-5 shrink-0 transition-transform group-open/food:rotate-180" />
+                <span className="min-w-0 flex-1 text-lg font-semibold">
                   {b.product?.name ?? "—"} — {b.total_qty} порц{" "}
-                  <span className="text-sm font-normal text-muted-foreground">
-                    (ТК v{b.tech_card?.version ?? "?"}
-                    {b.batch_seq > 1 ? ` · батч №${b.batch_seq}` : ""})
-                  </span>
-                </p>
+                  <span className="text-sm font-normal text-muted-foreground">(ТК v{b.tech_card?.version ?? "?"}{b.batch_seq > 1 ? ` · батч №${b.batch_seq}` : ""})</span>
+                </span>
+                {done && <Badge variant="secondary">Дууссан</Badge>}
+              </summary>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+                <p className="text-sm text-muted-foreground">{STATION_LABELS[station]} цехийн ажил</p>
                 <div className="flex items-center gap-2">
                   {/* Заавар байвал бүтэн дэлгэцээр алхам-алхмаар нээх */}
                   {(tkSteps.get(b.tech_card_id)?.length ?? 0) > 0 && (
@@ -1665,241 +1702,247 @@ export default function StationPage() {
                 </div>
               </div>
 
-              {/* Энэ хоолны бэлдэцүүд — жорын орцууд болон гаргах хэмжээ.
-                  Өдрийн нийт хэмжээгээр (нэг бэлдэц олон хоолонд орж болох
-                  тул хамгийн их хэрэглэдэг хоолондоо нэг л удаа гарна) */}
-              {intIdsForBatch(b.id).length > 0 && (
-                <div className="grid gap-4 border-b bg-muted/30 p-4">
-                  {intIdsForBatch(b.id).map((id) => renderIntermediate(id, b.id))}
-                </div>
-              )}
+              <div className="grid min-w-0 lg:grid-cols-2">
+                <div className="min-w-0">
+                <h2 className="px-4 pt-4 font-semibold">Бэлдэц ба орцууд</h2>
+                {/* Хоолны хэрэгцээ нь өдрийн нийт бэлтгэх хэмжээнээс тусдаа. */}
+                {intIdsForBatch(b.id).length > 0 && (
+                  <div className="grid gap-4 border-b bg-muted/30 p-4">
+                    {intIdsForBatch(b.id).map((id) => renderIntermediate(id, b.id))}
+                  </div>
+                )}
 
-              {isPackaging ? (
-                <div className="grid gap-4 p-4">
-                  {/* Материалууд бүлэг тус бүрээр, мөр бүр дээр төлөв:
-                      цехээс хүлээгдэж буй (шар) / хүлээн авсан ✓ /
-                      badge-гүй = агуулахаас шууд */}
-                  {(() => {
-                    const sorted = [...rows].sort(
-                      (a, x) =>
-                        a.group_sort - x.group_sort ||
-                        a.item_sort - x.item_sort,
-                    )
-                    const byGroup = new Map<string, StationWorkRow[]>()
-                    for (const r of sorted) {
-                      const list = byGroup.get(r.group_name) ?? []
-                      list.push(r)
-                      byGroup.set(r.group_name, list)
-                    }
-                    const waitingCount = sorted.filter((r) => {
-                      const up = upstreamOf(r)
-                      return (
-                        up !== null &&
-                        !doneSet.has(`${r.batch_id}|${up}`) &&
-                        !isCovered(r.material_id)
+                {isPackaging ? (
+                  <div className="grid gap-4 p-4">
+                    {/* Материалууд бүлэг тус бүрээр, мөр бүр дээр төлөв:
+                        цехээс хүлээгдэж буй (шар) / хүлээн авсан ✓ /
+                        badge-гүй = агуулахаас шууд */}
+                    {(() => {
+                      const sorted = [...rows].sort(
+                        (a, x) =>
+                          a.group_sort - x.group_sort ||
+                          a.item_sort - x.item_sort,
                       )
-                    }).length
-                    return (
-                      <>
-                        {waitingCount > 0 && (
-                          <p className="text-sm font-medium text-amber-600">
-                            {waitingCount} материал цехээс хүлээгдэж байна
-                          </p>
-                        )}
-                        {[...byGroup.entries()].map(([name, items]) => (
-                          <div key={name}>
-                            <p className="mb-1 text-sm font-medium text-muted-foreground">
-                              {name}
+                      const byGroup = new Map<string, StationWorkRow[]>()
+                      for (const r of sorted) {
+                        const list = byGroup.get(r.group_name) ?? []
+                        list.push(r)
+                        byGroup.set(r.group_name, list)
+                      }
+                      const waitingCount = sorted.filter((r) => {
+                        const up = upstreamOf(r)
+                        return (
+                          up !== null &&
+                          !doneSet.has(`${r.batch_id}|${up}`) &&
+                          !isCovered(r.material_id)
+                        )
+                      }).length
+                      return (
+                        <>
+                          {waitingCount > 0 && (
+                            <p className="text-sm font-medium text-amber-600">
+                              {waitingCount} материал цехээс хүлээгдэж байна
                             </p>
-                            <div className="grid gap-x-8 gap-y-1 sm:grid-cols-2">
-                              {items.map((r) => {
-                                const up = upstreamOf(r)
-                                // Шилжилтээр нормоо хүлээн авсан бол өмнөх
-                                // цехийн «Дууслаа»-г хүлээхгүй ✓ болно
-                                const covered = isCovered(r.material_id)
-                                const upDone =
-                                  up !== null &&
-                                  (covered ||
-                                    doneSet.has(`${r.batch_id}|${up}`))
-                                return (
-                                  <p
-                                    key={itemKey(r)}
-                                    className="flex items-center justify-between gap-2 border-b py-1 text-lg last:border-b-0"
-                                  >
-                                    <span className="flex items-center gap-2">
-                                <ImageThumb
-                                  url={materialById.get(r.material_id)?.image_url}
-                                />
-                                {r.material_name}
-                              </span>
-                                    <span className="flex items-center gap-2">
-                                      <span className="font-semibold">
-                                        {formatWorkQty(
-                                          Number(r.qty),
-                                          r.base_unit,
+                          )}
+                          {[...byGroup.entries()].map(([name, items]) => (
+                            <div key={name}>
+                              <p className="mb-1 text-sm font-medium text-muted-foreground">
+                                {name}
+                              </p>
+                              <div className="grid gap-y-1">
+                                {items.map((r) => {
+                                  const up = upstreamOf(r)
+                                  // Шилжилтээр нормоо хүлээн авсан бол өмнөх
+                                  // цехийн «Дууслаа»-г хүлээхгүй ✓ болно
+                                  const covered = isCovered(r.material_id)
+                                  const upDone =
+                                    up !== null &&
+                                    (covered ||
+                                      doneSet.has(`${r.batch_id}|${up}`))
+                                  return (
+                                    <p
+                                      key={itemKey(r)}
+                                      className="flex items-center justify-between gap-2 border-b py-1 text-lg last:border-b-0"
+                                    >
+                                      <span className="flex items-center gap-2">
+                                  <ImageThumb reserveSpace
+                                    url={materialById.get(r.material_id)?.image_url}
+                                  />
+                                  {r.material_name}
+                                </span>
+                                      <span className="flex items-center gap-2">
+                                        <span className="font-semibold">
+                                          {formatWorkQty(
+                                            Number(r.qty),
+                                            r.base_unit,
+                                          )}
+                                        </span>
+                                        {up !== null &&
+                                          (upDone ? (
+                                            <span className="rounded-md bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
+                                              ✓ {STATION_LABELS[up]}
+                                            </span>
+                                          ) : (
+                                            <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-600">
+                                              {STATION_LABELS[up]} хүлээгдэж
+                                              буй
+                                            </span>
+                                          ))}
+                                        {/* Норм хангагдсан бол нэхэмжлэх
+                                            шаардлагагүй */}
+                                        {!covered && (
+                                          <Button
+                                            variant="ghost"
+                                            size="icon-sm"
+                                            title="Дутуу — нэхэмжлэх"
+                                            onClick={() =>
+                                              openRequest(r.material_id)
+                                            }
+                                          >
+                                            <SendIcon />
+                                            <span className="sr-only">
+                                              Нэхэмжлэх
+                                            </span>
+                                          </Button>
                                         )}
                                       </span>
-                                      {up !== null &&
-                                        (upDone ? (
-                                          <span className="rounded-md bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
-                                            ✓ {STATION_LABELS[up]}
-                                          </span>
-                                        ) : (
-                                          <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-600">
-                                            {STATION_LABELS[up]} хүлээгдэж
-                                            буй
-                                          </span>
-                                        ))}
-                                      {/* Норм хангагдсан бол нэхэмжлэх
-                                          шаардлагагүй */}
-                                      {!covered && (
-                                        <Button
-                                          variant="ghost"
-                                          size="icon-sm"
-                                          title="Дутуу — нэхэмжлэх"
-                                          onClick={() =>
-                                            openRequest(r.material_id)
-                                          }
-                                        >
-                                          <SendIcon />
-                                          <span className="sr-only">
-                                            Нэхэмжлэх
-                                          </span>
-                                        </Button>
-                                      )}
-                                    </span>
-                                  </p>
-                                )
-                              })}
+                                    </p>
+                                  )
+                                })}
+                              </div>
                             </div>
-                          </div>
-                        ))}
-                      </>
-                    )
-                  })()}
-                </div>
-              ) : (
-                <div className="grid gap-4 p-4">
-                  {[...groups.entries()].map(([name, items]) => (
-                    <div key={name}>
-                      <p className="mb-1 text-sm font-medium text-muted-foreground">
-                        {name}
-                      </p>
-                      <div className="grid gap-x-8 gap-y-1 sm:grid-cols-2">
-                        {items.map((r) => {
-                          // Замын өмнөх цехээс ирэх материалд хаанаас ирэхийг
-                          // харуулна — Excel-ийн «{цех}-ээс орж ирсэн» багана
-                          const up = upstreamOf(r)
-                          const covered = isCovered(r.material_id)
-                          const upDone =
-                            up !== null &&
-                            (covered || doneSet.has(`${r.batch_id}|${up}`))
-                          return (
-                            <p
-                              key={r.material_id + r.group_id}
-                              className="flex items-center justify-between gap-2 border-b py-1 text-lg last:border-b-0"
-                            >
-                              <span className="flex items-center gap-2">
-                                <ImageThumb
-                                  url={materialById.get(r.material_id)?.image_url}
-                                />
-                                {r.material_name}
-                              </span>
-                              <span className="flex items-center gap-2">
-                                <span className="font-semibold">
-                                  {formatWorkQty(Number(r.qty), r.base_unit)}
-                                </span>
-                                {up !== null &&
-                                  (upDone ? (
-                                    <span className="rounded-md bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
-                                      ✓ {STATION_LABELS[up]}
-                                    </span>
-                                  ) : (
-                                    <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-600">
-                                      {STATION_LABELS[up]}-аас ирнэ
-                                    </span>
-                                  ))}
-                                {!covered && (
-                                  <Button
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    title="Дутуу — нэхэмжлэх"
-                                    onClick={() => openRequest(r.material_id)}
-                                  >
-                                    <SendIcon />
-                                    <span className="sr-only">Нэхэмжлэх</span>
-                                  </Button>
-                                )}
-                              </span>
-                            </p>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Технологийн дараалал (0035): алхмууд зурагтай карт
-                  хэлбэрээр — таблет дээр 2 багана, карт дээр дарвал тэр
-                  алхмаас бүтэн дэлгэцээр нээгдэнэ */}
-              {(() => {
-                const list = tkSteps.get(b.tech_card_id) ?? []
-                if (list.length === 0) return null
-                return (
-                  <div className="border-t p-4">
-                    <div className="mb-3 flex items-center justify-between gap-2">
-                      <p className="text-sm font-medium text-muted-foreground">
-                        Технологийн дараалал · {list.length} алхам
-                      </p>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setViewer({ batch: b, index: 0 })}
-                      >
-                        <BookOpenIcon />
-                        Бүтэн дэлгэцээр
-                      </Button>
-                    </div>
-                    <ol className="grid gap-3 md:grid-cols-2">
-                      {list.map((step, i) => (
-                        <li key={step.id}>
-                          <button
-                            type="button"
-                            onClick={() => setViewer({ batch: b, index: i })}
-                            className="flex w-full gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-muted/50 active:bg-muted"
-                          >
-                            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-base font-semibold text-primary-foreground">
-                              {i + 1}
-                            </span>
-                            <span className="flex min-w-0 flex-1 gap-3">
-                              <span className="line-clamp-4 flex-1 whitespace-pre-line text-base leading-relaxed">
-                                {step.text || "—"}
-                              </span>
-                              {step.image_urls[0] && (
-                                <span className="relative size-20 shrink-0 overflow-hidden rounded-md border bg-muted">
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={step.image_urls[0]}
-                                    alt=""
-                                    className="size-full object-cover"
+                          ))}
+                        </>
+                      )
+                    })()}
+                  </div>
+                ) : (
+                  <div className="grid gap-4 p-4">
+                    {[...groups.entries()].map(([name, items]) => (
+                      <div key={name}>
+                        <p className="mb-1 text-sm font-medium text-muted-foreground">
+                          {name}
+                        </p>
+                        <div className="grid gap-y-1">
+                          {items.map((r) => {
+                            // Замын өмнөх цехээс ирэх материалд хаанаас ирэхийг
+                            // харуулна — Excel-ийн «{цех}-ээс орж ирсэн» багана
+                            const up = upstreamOf(r)
+                            const covered = isCovered(r.material_id)
+                            const upDone =
+                              up !== null &&
+                              (covered || doneSet.has(`${r.batch_id}|${up}`))
+                            return (
+                              <p
+                                key={r.material_id + r.group_id}
+                                className="flex items-center justify-between gap-2 border-b py-1 text-lg last:border-b-0"
+                              >
+                                <span className="flex items-center gap-2">
+                                  <ImageThumb reserveSpace
+                                    url={materialById.get(r.material_id)?.image_url}
                                   />
-                                  {step.image_urls.length > 1 && (
-                                    <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-xs text-white">
-                                      +{step.image_urls.length - 1}
-                                    </span>
+                                  {r.material_name}
+                                </span>
+                                <span className="flex items-center gap-2">
+                                  <span className="font-semibold">
+                                    {formatWorkQty(Number(r.qty), r.base_unit)}
+                                  </span>
+                                  {up !== null &&
+                                    (upDone ? (
+                                      <span className="rounded-md bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
+                                        ✓ {STATION_LABELS[up]}
+                                      </span>
+                                    ) : (
+                                      <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-600">
+                                        {STATION_LABELS[up]}-аас ирнэ
+                                      </span>
+                                    ))}
+                                  {!covered && (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      title="Дутуу — нэхэмжлэх"
+                                      onClick={() => openRequest(r.material_id)}
+                                    >
+                                      <SendIcon />
+                                      <span className="sr-only">Нэхэмжлэх</span>
+                                    </Button>
                                   )}
                                 </span>
-                              )}
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ol>
+                              </p>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                )
-              })()}
-            </div>
+                )}
+
+                </div>
+                {/* Алхам дээр дарвал бүтэн дэлгэцээр нээгдэнэ. */}
+                {(() => {
+                  const list = tkSteps.get(b.tech_card_id) ?? []
+                  if (list.length === 0) return (
+                    <div className="border-t p-4 lg:border-t-0 lg:border-l">
+                      <h2 className="font-semibold">Технологийн дараалал</h2>
+                      <p className="mt-3 text-sm text-muted-foreground">Энэ цехийн технологийн дараалал бүртгэгдээгүй байна.</p>
+                    </div>
+                  )
+                  return (
+                    <div className="min-w-0 border-t p-4 lg:border-t-0 lg:border-l">
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <p className="text-sm font-medium text-muted-foreground">
+                          Технологийн дараалал · {list.length} алхам
+                        </p>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setViewer({ batch: b, index: 0 })}
+                        >
+                          <BookOpenIcon />
+                          Бүтэн дэлгэцээр
+                        </Button>
+                      </div>
+                      <ol className="grid gap-3">
+                        {list.map((step, i) => (
+                          <li key={step.id}>
+                            <button
+                              type="button"
+                              onClick={() => setViewer({ batch: b, index: i })}
+                              className="flex w-full gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-muted/50 active:bg-muted"
+                            >
+                              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-base font-semibold text-primary-foreground">
+                                {i + 1}
+                              </span>
+                              <span className="flex min-w-0 flex-1 gap-3">
+                                <span className="flex-1 whitespace-pre-line text-base leading-relaxed">
+                                  {step.text || "—"}
+                                </span>
+                                {step.image_urls[0] && (
+                                  <span className="relative size-20 shrink-0 overflow-hidden rounded-md border bg-muted">
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                      src={step.image_urls[0]}
+                                      alt=""
+                                      className="size-full object-cover"
+                                    />
+                                    {step.image_urls.length > 1 && (
+                                      <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-xs text-white">
+                                        +{step.image_urls.length - 1}
+                                      </span>
+                                    )}
+                                  </span>
+                                )}
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )
+                })()}
+              </div>
+            </details>
           )
         })
       )}
