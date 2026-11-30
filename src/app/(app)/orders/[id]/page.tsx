@@ -123,7 +123,10 @@ export default function OrderDetailPage() {
       setOrder(ord.data as OrderHeader)
     }
     if (its.data) {
-      const rows = its.data as ItemRow[]
+      // Хоолны кодоор эрэмбэлнэ (захиалга оруулах хүснэгттэй ижил дараалал)
+      const rows = (its.data as ItemRow[]).sort((a, b) =>
+        (a.product?.code ?? "").localeCompare(b.product?.code ?? ""),
+      )
       setItems(rows)
       // Хадгалагдсан мөрүүдээр оруулгын талбаруудыг дүүргэнэ
       setQtys(
