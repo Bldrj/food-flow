@@ -1639,6 +1639,7 @@ export default function StationPage() {
           return (
             <details
               key={`${station}-${date}-${b.id}`}
+              name={`station-meals-${station}-${date}`}
               className="group/food rounded-lg border"
             >
               <summary className="flex cursor-pointer list-none items-center gap-3 rounded-lg px-4 py-4 transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
