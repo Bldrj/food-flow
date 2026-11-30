@@ -143,7 +143,8 @@ export default function OrderDetailPage() {
         .from("products")
         .select("id, name, code, tech_cards(is_active)")
         .eq("is_active", true)
-        .order("name")
+        // Захиалгын жагсаалтын дараалал = хоолны код (PRD-016 Жэюүг → PRD-038 Мини кимбап)
+        .order("code")
       if (data) {
         setProducts(
           data.map((p) => ({
