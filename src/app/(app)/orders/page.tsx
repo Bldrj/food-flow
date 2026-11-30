@@ -97,37 +97,53 @@ export default function OrdersPage() {
   const [createError, setCreateError] = React.useState<string | null>(null)
 
   const load = React.useCallback(async () => {
-    const { data, error } = await supabase
-      .from("orders")
-      .select("*, customer:customers(name), items:order_items(count)")
-      .order("production_date", { ascending: false })
-      .order("order_no", { ascending: false })
-    if (error) {
-      setLoadError(error.message)
-    } else {
-      setLoadError(null)
-      setRows((data ?? []) as OrderRow[])
-    }
-    setLoading(false)
-  }, [supabase])
-
-  React.useEffect(() => {
-    load()
-  }, [load])
-
-  React.useEffect(() => {
-    async function loadCustomers() {
-      const { data } = await supabase
-        .from("customers")
-        .select("id, name")
-        .eq("is_active", true)
-        .order("name")
-      if (data) {
-        setCustomers(Object.fromEntries(data.map((c) => [c.id, c.name])))
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 15_000)
+    try {
+      const [ordersResult, customersResult] = await Promise.all([
+        supabase
+          .from("orders")
+          .select("*, customer:customers(name), items:order_items(count)")
+          .order("production_date", { ascending: false })
+          .order("order_no", { ascending: false })
+          .retry(false)
+          .abortSignal(controller.signal),
+        supabase
+          .from("customers")
+          .select("id, name")
+          .eq("is_active", true)
+          .order("name")
+          .retry(false)
+          .abortSignal(controller.signal),
+      ])
+      if (ordersResult.error) throw ordersResult.error
+      setRows((ordersResult.data ?? []) as OrderRow[])
+      if (customersResult.error) throw customersResult.error
+      setCustomers(Object.fromEntries(
+        (customersResult.data ?? []).map((c) => [c.id, c.name]),
+      ))
+    } catch (error) {
+      const message = error && typeof error === "object" && "message" in error
+        ? String(error.message)
+        : String(error)
+      if (controller.signal.aborted) {
+        setLoadError("Сервер 15 секундэд хариу өгсөнгүй. Холболтоо шалгаад дахин оролдоно уу.")
+      } else if (/failed to fetch|fetch failed|networkerror|load failed/i.test(message)) {
+        setLoadError("Supabase сервертэй холбогдож чадсангүй. Интернэт холболт болон Supabase төслийн төлөв, хаягийг шалгана уу.")
+      } else {
+        setLoadError(message)
       }
+    } finally {
+      clearTimeout(timeout)
+      setLoading(false)
     }
-    loadCustomers()
   }, [supabase])
+
+  React.useEffect(() => {
+    // load updates state only after the asynchronous network requests settle.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load()
+  }, [load])
 
   const q = search.trim().toLowerCase()
   const filtered = rows
@@ -250,10 +266,13 @@ export default function OrdersPage() {
       {loadError && (
         <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm">
           <p className="font-medium">Өгөгдөл ачаалж чадсангүй: {loadError}</p>
-          <p className="text-muted-foreground mt-1">
-            Хүснэгт үүсээгүй бол <code>supabase/migrations/0006_orders.sql</code>
-            -ийг SQL Editor дээр ажиллуулна уу.
-          </p>
+          <Button className="mt-2" variant="outline" size="sm" onClick={() => {
+            setLoading(true)
+            setLoadError(null)
+            void load()
+          }}>
+            Дахин оролдох
+          </Button>
         </div>
       )}
 
@@ -277,7 +296,9 @@ export default function OrdersPage() {
                   colSpan={7}
                   className="h-24 text-center text-muted-foreground"
                 >
-                  {rows.length === 0
+                  {loadError
+                    ? "Өгөгдлийг бүрэн ачаалж чадсангүй"
+                    : rows.length === 0
                     ? "Захиалга бүртгэгдээгүй байна"
                     : "Шүүлтэд тохирох захиалга алга"}
                 </TableCell>
