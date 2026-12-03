@@ -23,8 +23,8 @@ export async function POST(request: NextRequest) {
   }
   let input
   try { input = await request.json() } catch { return json({ error: "Хүсэлт буруу." }, 400) }
-  if (!input || (input.kind !== "orders" && input.kind !== "all") || input.confirmation !== "УСТГАХ") {
-    return json({ error: "Устгах хүрээг сонгож, УСТГАХ гэж бичиж баталгаажуулна уу." }, 400)
+  if (!input || (input.kind !== "orders" && input.kind !== "all") || input.confirmed !== true) {
+    return json({ error: "Устгах хүрээг сонгож, үйлдлээ баталгаажуулна уу." }, 400)
   }
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
   if (!key) return json({ error: "Өгөгдөл цэвэрлэх серверийн тохиргоо хийгдээгүй байна." }, 503)

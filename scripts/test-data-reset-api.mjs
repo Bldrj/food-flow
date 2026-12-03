@@ -38,7 +38,7 @@ function fixture({ profile = manager, signedIn = true, profileError = null, conf
   }, { NEXT_PUBLIC_SUPABASE_URL: 'https://test.invalid', ...(configured ? { SUPABASE_SERVICE_ROLE_KEY: 'test-only-key' } : {}) });
   return { route, calls };
 }
-function request(body = { kind: 'orders', confirmation: 'УСТГАХ' }, origin = 'https://app.invalid', malformed = false) {
+function request(body = { kind: 'orders', confirmed: true }, origin = 'https://app.invalid', malformed = false) {
   return { nextUrl: { origin: 'https://app.invalid' }, headers: new Headers(origin ? { origin } : {}), async json() {
     if (malformed) throw new SyntaxError('Invalid JSON');
     return body;
@@ -55,8 +55,9 @@ for (const [name, options, input, status] of [
   ['missing origin', {}, request(undefined, null), 403],
   ['invalid JSON', {}, request(undefined, undefined, true), 400],
   ['missing confirmation', {}, request({ kind: 'all' }), 400],
-  ['wrong confirmation', {}, request({ kind: 'all', confirmation: 'RESET' }), 400],
-  ['unknown scope', {}, request({ kind: 'dev_reset_all', confirmation: 'УСТГАХ' }), 400],
+  ['declined confirmation', {}, request({ kind: 'all', confirmed: false }), 400],
+  ['non-boolean confirmation', {}, request({ kind: 'all', confirmed: 'true' }), 400],
+  ['unknown scope', {}, request({ kind: 'dev_reset_all', confirmed: true }), 400],
   ['null body', {}, request(null), 400],
   ['missing server configuration', { configured: false }, request(), 503],
 ]) {
@@ -68,7 +69,7 @@ for (const [name, options, input, status] of [
 }
 for (const [kind, expected] of [['orders', 'dev_reset_orders'], ['all', 'dev_reset_all']]) {
   const f = fixture();
-  const response = await f.route.POST(request({ kind, confirmation: 'УСТГАХ' }));
+  const response = await f.route.POST(request({ kind, confirmed: true }));
   assert.equal(response.status, 200);
   assert.deepEqual(JSON.parse(JSON.stringify(f.calls.rpc)), [{ name: expected, args: { p_confirm: 'RESET' } }]);
   assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
