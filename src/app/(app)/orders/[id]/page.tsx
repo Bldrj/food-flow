@@ -5,7 +5,7 @@ import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
 
 import { createClient } from "@/lib/supabase/client"
-import { useDevUser } from "@/components/dev-user-provider"
+import { useAuth } from "@/components/auth-provider"
 import {
   ORDER_STATUS_LABELS,
   type Delivery,
@@ -73,7 +73,7 @@ export default function OrderDetailPage() {
   const supabase = React.useMemo(() => createClient(), [])
   const router = useRouter()
   const params = useParams<{ id: string }>()
-  const { user } = useDevUser()
+  const { user } = useAuth()
 
   const [order, setOrder] = React.useState<OrderHeader | null>(null)
   const [items, setItems] = React.useState<ItemRow[]>([])

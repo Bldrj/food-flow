@@ -4,7 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 
 import { createClient } from "@/lib/supabase/client"
-import { useDevUser } from "@/components/dev-user-provider"
+import { useAuth } from "@/components/auth-provider"
 import { formatUnitQty } from "@/lib/format-qty"
 import { ImageThumb } from "@/components/image-uploader"
 import {
@@ -73,7 +73,7 @@ function belowMin(b: StockBalance): boolean {
 
 export default function WarehousePage() {
   const supabase = React.useMemo(() => createClient(), [])
-  const { user } = useDevUser()
+  const { user } = useAuth()
 
   const [rows, setRows] = React.useState<StockBalance[]>([])
   const [categories, setCategories] = React.useState<MaterialCategoryNode[]>([])

@@ -4,7 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 
 import { createClient } from "@/lib/supabase/client"
-import { useDevUser } from "@/components/dev-user-provider"
+import { useAuth } from "@/components/auth-provider"
 import { canAccess } from "@/lib/permissions"
 import { today } from "@/lib/dev-date"
 import {
@@ -113,7 +113,7 @@ function StatCard({
 
 export default function HomePage() {
   const supabase = React.useMemo(() => createClient(), [])
-  const { user } = useDevUser()
+  const { user } = useAuth()
 
   const [date, setDate] = React.useState(today())
   const [orders, setOrders] = React.useState<OrderRow[]>([])

@@ -5,7 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 
 import { createClient } from "@/lib/supabase/client"
-import { useDevUser } from "@/components/dev-user-provider"
+import { useAuth } from "@/components/auth-provider"
 import { today } from "@/lib/dev-date"
 import { formatUnitQty } from "@/lib/format-qty"
 import {
@@ -79,7 +79,7 @@ function formatTime(s: string | null): string {
 export default function ProductionPage() {
   const supabase = React.useMemo(() => createClient(), [])
   const router = useRouter()
-  const { user } = useDevUser()
+  const { user } = useAuth()
 
   const [date, setDate] = React.useState(today())
   const [batches, setBatches] = React.useState<BatchRow[]>([])

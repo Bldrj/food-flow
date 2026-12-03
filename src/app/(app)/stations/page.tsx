@@ -3,12 +3,12 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 
-import { useDevUser } from "@/components/dev-user-provider"
+import { useAuth } from "@/components/auth-provider"
 
 // /stations руу орвол: цехийн ажилтан өөрийн цех рүү, бусад нь Бэлтгэл рүү
 export default function StationsIndexPage() {
   const router = useRouter()
-  const { user } = useDevUser()
+  const { user } = useAuth()
 
   React.useEffect(() => {
     const target =

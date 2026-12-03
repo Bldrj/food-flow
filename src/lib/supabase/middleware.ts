@@ -1,12 +1,9 @@
+import { homePath, isProfile, toAppUser } from "@/lib/auth"
+import { canAccessUser } from "@/lib/permissions"
 import { createServerClient } from "@supabase/ssr"
 import { NextResponse, type NextRequest } from "next/server"
 
 export async function updateSession(request: NextRequest) {
-  // Тест/хөгжүүлэлтийн үед login шаардахгүй — sidebar-ын хэрэглэгч солигчоор дүр сольж ажиллана
-  if (process.env.NEXT_PUBLIC_DEV_NO_AUTH === "true") {
-    return NextResponse.next({ request })
-  }
-
   let supabaseResponse = NextResponse.next({ request })
 
   const supabase = createServerClient(
@@ -36,16 +33,31 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser()
 
-  // Нэвтрээгүй хэрэглэгчийг login хуудас руу чиглүүлнэ
-  if (
-    !user &&
-    !request.nextUrl.pathname.startsWith("/login") &&
-    !request.nextUrl.pathname.startsWith("/auth")
-  ) {
+  function redirectTo(path: string) {
     const url = request.nextUrl.clone()
-    url.pathname = "/login"
-    return NextResponse.redirect(url)
+    url.pathname = path
+    url.search = ""
+    const response = NextResponse.redirect(url)
+    for (const cookie of supabaseResponse.cookies.getAll()) response.cookies.set(cookie)
+    response.headers.set("Cache-Control", "private, no-store")
+    return response
   }
-
+  const pathname = request.nextUrl.pathname
+  if (!user) {
+    if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Нэвтрэх шаардлагатай" }, { status: 401 })
+    return pathname === "/login" ? supabaseResponse : redirectTo("/login")
+  }
+  const { data: profile } = await supabase.from("profiles").select("*").eq("id", user.id).single()
+  if (!isProfile(profile) || !profile.is_active) {
+    if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Хандах эрхгүй" }, { status: 403 })
+    return pathname === "/login" ? supabaseResponse : redirectTo("/login")
+  }
+  const appUser = toAppUser(profile)
+  if (pathname === "/login" || (pathname === "/" && profile.role === "station")) return redirectTo(homePath(appUser))
+  if (!canAccessUser(appUser, pathname)) {
+    if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Хандах эрхгүй" }, { status: 403 })
+    return redirectTo(homePath(appUser))
+  }
+  supabaseResponse.headers.set("Cache-Control", "private, no-store")
   return supabaseResponse
 }

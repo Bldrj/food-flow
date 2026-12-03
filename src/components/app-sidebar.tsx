@@ -5,8 +5,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { NavUser } from "@/components/nav-user";
-import { UserSwitcher } from "@/components/user-switcher";
-import { useDevUser } from "@/components/dev-user-provider";
+
+import { useAuth } from "@/components/auth-provider";
 import {
   Collapsible,
   CollapsibleContent,
@@ -42,6 +42,7 @@ import { STATION_LABELS, type StationCode } from "@/lib/types";
 
 // Лавлагаа (master data) дэд цэсүүд — шинэ лавлах нэмэгдэхэд энд мөр нэмнэ
 const MASTER_DATA_ITEMS = [
+  { title: "Ажилтнууд", url: "/users" },
   { title: "Захиалагч", url: "/customers" },
   { title: "Нийлүүлэгч", url: "/suppliers" },
   { title: "Түүхий эд", url: "/materials" },
@@ -62,7 +63,7 @@ const WAREHOUSE_ITEMS = [
 ];
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
-  const { user } = useDevUser();
+  const { user } = useAuth();
   const pathname = usePathname();
 
   // Дүрд нь хандах эрхгүй цэсийг харуулахгүй
@@ -87,7 +88,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   return (
     <Sidebar collapsible="icon" {...props}>
       <SidebarHeader>
-        <UserSwitcher />
+        <div className="p-2 font-semibold group-data-[collapsible=icon]:hidden">Үйлдвэрлэлийн хяналт</div>
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>

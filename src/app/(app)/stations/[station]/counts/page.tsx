@@ -5,7 +5,7 @@ import Link from "next/link"
 import { useParams } from "next/navigation"
 
 import { createClient } from "@/lib/supabase/client"
-import { useDevUser } from "@/components/dev-user-provider"
+import { useAuth } from "@/components/auth-provider"
 import { MaterialPicker } from "@/components/material-picker"
 import { today } from "@/lib/dev-date"
 import { formatUnitQty } from "@/lib/format-qty"
@@ -50,7 +50,7 @@ function formatQty(n: number): string {
 export default function StationCountsPage() {
   const supabase = React.useMemo(() => createClient(), [])
   const params = useParams<{ station: string }>()
-  const { user } = useDevUser()
+  const { user } = useAuth()
 
   const station = params.station as StationCode
   const isValid = station in STATION_LABELS

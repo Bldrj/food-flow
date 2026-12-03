@@ -14,7 +14,7 @@ import Link from "next/link"
 import { useParams } from "next/navigation"
 
 import { createClient } from "@/lib/supabase/client"
-import { useDevUser } from "@/components/dev-user-provider"
+import { useAuth } from "@/components/auth-provider"
 import { today } from "@/lib/dev-date"
 import { formatUnitQty } from "@/lib/format-qty"
 import { MaterialPicker } from "@/components/material-picker"
@@ -177,7 +177,7 @@ function formatTime(s: string): string {
 export default function StationPage() {
   const supabase = React.useMemo(() => createClient(), [])
   const params = useParams<{ station: string }>()
-  const { user } = useDevUser()
+  const { user } = useAuth()
 
   const station = params.station as StationCode
   const isValid = station in STATION_LABELS

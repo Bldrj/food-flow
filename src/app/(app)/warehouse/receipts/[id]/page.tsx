@@ -5,7 +5,7 @@ import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
 
 import { createClient } from "@/lib/supabase/client"
-import { useDevUser } from "@/components/dev-user-provider"
+import { useAuth } from "@/components/auth-provider"
 import { formatUnitQty } from "@/lib/format-qty"
 import { MaterialPicker } from "@/components/material-picker"
 import {
@@ -107,7 +107,7 @@ export default function ReceiptDetailPage() {
   const supabase = React.useMemo(() => createClient(), [])
   const router = useRouter()
   const params = useParams<{ id: string }>()
-  const { user } = useDevUser()
+  const { user } = useAuth()
 
   const [receipt, setReceipt] = React.useState<Receipt | null>(null)
   const [items, setItems] = React.useState<ItemRow[]>([])

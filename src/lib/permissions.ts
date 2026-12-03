@@ -1,8 +1,4 @@
-// Дүр бүрийн хуудасны хандах эрх (docs/system-design.md §4, §6).
-// Шинэ хуудас нэмэхдээ энд мөр нэмнэ. Тодорхойлоогүй зам бүх дүрд нээлттэй.
-// Тест горимд UI түвшинд шалгана; Үе 6-д Supabase RLS-ээр давхар хамгаална.
-
-import type { Role } from "@/lib/dev-users"
+import type { Role, AppUser } from "@/lib/auth"
 
 export const ALL_ROLES: Role[] = [
   "manager",
@@ -12,6 +8,9 @@ export const ALL_ROLES: Role[] = [
 
 export const PAGE_ROLES: Record<string, Role[]> = {
   "/": ALL_ROLES,
+  "/users": ["manager"],
+  "/api/users": ["manager"],
+  "/account": ALL_ROLES,
   "/customers": ["manager"],
   "/suppliers": ["manager"],
   "/materials": ["manager"],
@@ -32,5 +31,13 @@ export function canAccess(role: Role, pathname: string): boolean {
   const key = Object.keys(PAGE_ROLES)
     .filter((k) => pathname === k || (k !== "/" && pathname.startsWith(k + "/")))
     .sort((a, b) => b.length - a.length)[0]
-  return key ? PAGE_ROLES[key].includes(role) : true
+  return key ? PAGE_ROLES[key].includes(role) : false
+}
+
+export function canAccessUser(user: Pick<AppUser, "role" | "station">, pathname: string): boolean {
+  if (!canAccess(user.role, pathname)) return false
+  if (user.role === "station" && pathname.startsWith("/stations/")) {
+    return !!user.station && (pathname === `/stations/${user.station}` || pathname.startsWith(`/stations/${user.station}/`))
+  }
+  return true
 }

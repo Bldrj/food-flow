@@ -4,7 +4,7 @@ import * as React from "react"
 import { useRouter } from "next/navigation"
 
 import { createClient } from "@/lib/supabase/client"
-import { useDevUser } from "@/components/dev-user-provider"
+import { useAuth } from "@/components/auth-provider"
 import { today, toLocalDateString } from "@/lib/dev-date"
 import { formatUnitQty } from "@/lib/format-qty"
 import {
@@ -78,7 +78,7 @@ const QUICK_DATES = [
 export default function StockIssuesPage() {
   const supabase = React.useMemo(() => createClient(), [])
   const router = useRouter()
-  const { user } = useDevUser()
+  const { user } = useAuth()
 
   const [rows, setRows] = React.useState<IssueRow[]>([])
   const [requests, setRequests] = React.useState<RequestRow[]>([])

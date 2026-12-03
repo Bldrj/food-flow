@@ -4,7 +4,7 @@ import * as React from "react"
 import { useRouter } from "next/navigation"
 
 import { createClient } from "@/lib/supabase/client"
-import { useDevUser } from "@/components/dev-user-provider"
+import { useAuth } from "@/components/auth-provider"
 import { today } from "@/lib/dev-date"
 import { RECEIPT_STATUS_LABELS, type GoodsReceipt } from "@/lib/types"
 
@@ -62,7 +62,7 @@ type HeaderForm = {
 export default function ReceiptsPage() {
   const supabase = React.useMemo(() => createClient(), [])
   const router = useRouter()
-  const { user } = useDevUser()
+  const { user } = useAuth()
 
   const [rows, setRows] = React.useState<ReceiptRow[]>([])
   const [loading, setLoading] = React.useState(true)
