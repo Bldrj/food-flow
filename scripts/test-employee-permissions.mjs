@@ -14,7 +14,7 @@ for (const station of STATIONS) {
     assert.equal(canAccessUser(user, `/stations/${other}`), false);
     assert.equal(canAccessUser(user, `/stations/${other}/counts`), false);
   }
-  for (const path of ['/users', '/api/users', '/orders', '/warehouse', '/production', '/unknown']) {
+  for (const path of ['/users', '/api/users', '/api/admin/reset', '/orders', '/warehouse', '/production', '/unknown']) {
     assert.equal(canAccessUser(user, path), false);
   }
   assert.equal(canAccessUser(user, '/account'), true);
@@ -29,5 +29,7 @@ assert.equal(canAccessUser({role:'storekeeper'}, '/warehouse/issues/123'), true)
 assert.equal(canAccessUser({role:'storekeeper'}, '/users'), false);
 assert.equal(canAccessUser({role:'manager'}, '/users'), true);
 assert.equal(canAccessUser({role:'manager'}, '/api/users'), true);
+assert.equal(canAccessUser({role:'manager'}, '/api/admin/reset'), true);
+assert.equal(canAccessUser({role:'storekeeper'}, '/api/admin/reset'), false);
 assert.equal(canAccessUser({role:'manager'}, '/stations/hot/counts'), true);
 console.log('PASS: invalid profiles rejected; manager and warehouse routes preserved');

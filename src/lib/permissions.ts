@@ -10,6 +10,7 @@ export const PAGE_ROLES: Record<string, Role[]> = {
   "/": ALL_ROLES,
   "/users": ["manager"],
   "/api/users": ["manager"],
+  "/api/admin/reset": ["manager"],
   "/account": ALL_ROLES,
   "/customers": ["manager"],
   "/suppliers": ["manager"],
